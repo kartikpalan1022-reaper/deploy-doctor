@@ -1,0 +1,21 @@
+node_modules/
+dist/
+coverage/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime state
+.tmp/
+*.log
+logs/
+
+# Prisma
+prisma/dev.db
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

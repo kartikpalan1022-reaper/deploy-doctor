@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum IncidentStatus {
+  RECEIVED
+  QUEUED
+  REPRODUCING
+  PATCHING
+  OPENING_PR
+  PR_OPENED
+  REJECTED
+  FAILED
+}
+
+/// One incident per error fingerprint. A second error with the same fingerprint
+/// bumps `occurrences` instead of creating a new row (and a new queue job).
+model Incident {
+  id           String         @id @default(cuid())
+  fingerprint  String         @unique
+  status       IncidentStatus @default(RECEIVED)
+  source       String
+  service      String
+  environment  String?
+  release      String?
+  errorName    String
+  errorMessage String
+  stackTrace   String
+  endpoint     String?
+  httpMethod   String?
+  occurrences  Int            @default(1)
+  rawPayload   Json?
+
+  // Sandbox reproduction
+  reproTrace String?
+  reproFiles String[] @default([])
+  sandboxLog String?
+
+  // Patch
+  patchDiff   String?
+  patchReason String?
+
+  // Pull request
+  branch        String?
+  prUrl         String?
+  prNumber      Int?
+  failureReason String?
+
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  events IncidentEvent[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// Append-only trail of what the agent did to an incident. Useful when a PR is
+/// rejected and you need to know which stage stopped.
+model IncidentEvent {
+  id         String   @id @default(cuid())
+  incidentId String
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  stage      String
+  message    String?
+  createdAt  DateTime @default(now())
+
+  @@index([incidentId, createdAt])
+}

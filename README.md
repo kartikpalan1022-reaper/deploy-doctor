@@ -1,0 +1,178 @@
+# Deploy Doctor
+
+An agent that takes a production error from **incident** to **reviewable pull request**:
+it dedupes the error, reproduces it in a sandbox, asks Gemini for a patch, checks the
+patch against the stack trace, runs the tests, and opens a PR.
+
+**It never merges.** The last step of the pipeline is a pull request that a human
+has to read.
+
+Day 1 is published at [kartikpalan1022-reaper/deploy-doctor](https://github.com/kartikpalan1022-reaper/deploy-doctor),
+with the demo target at [kartikpalan1022-reaper/deploy-doctor-demo](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo).
+
+```
+Sentry webhook ─┐
+                ├─> intake ─> fingerprint ─> Postgres (dedupe) ─> BullMQ
+log tailer ─────┘                                                    │
+                                                                     v
+                          ┌──────────────────────────── worker ─────┴───────┐
+                          │ 1. clone target repo into a temp dir            │
+                          │ 2. boot it in a Docker container                │
+                          │ 3. hit the failing endpoint with Playwright     │
+                          │ 4. capture the stack trace                      │
+                          │ 5. Gemini -> unified diff                       │
+                          │ 6. scope check: only files named in the trace   │
+                          │ 7. git apply + run the test suite               │
+                          │ 8. open PR on deploy-doctor/<incident-id>       │
+                          └─────────────────────────────────────────────────┘
+                                              │
+                                    dashboard (server-rendered)
+```
+
+## Why the design looks like this
+
+**One incident per fingerprint.** The fingerprint is a SHA-256 of the error type, the
+message with volatile values masked (UUIDs, ids, timestamps, numbers), and the ordered
+repository frames of the stack trace. A retry storm produces one incident with
+`occurrences = n`, not a thousand jobs. Postgres enforces it with a unique index, and
+BullMQ uses the incident id as `jobId`, so the queue is idempotent too.
+
+**Two intake paths, one event shape.** `POST /webhook/errors` speaks Sentry (raw event
+or internal-integration envelope). The log tailer parses error lines from a file. Both
+produce the same `ErrorEvent`, so nothing downstream knows or cares where an error came
+from.
+
+**The sandbox is an interface.** `src/sandbox/types.ts` defines `Sandbox`; the Day 1
+implementation (`DockerSandbox`) clones, boots and drives the app in a container. A
+hosted runner can replace it without touching the pipeline. The demo target is
+`fixtures/demo-app`, a small Express service with one real bug, published as
+`kartikpalan1022-reaper/deploy-doctor-demo`.
+
+**The model is untrusted.** Gemini gets the error, the reproduction trace and the
+contents of at most five files named in the trace. It gets no credentials and no
+repository access. Its diff is parsed by a strict parser and then checked against an
+allowlist built from the stack trace. CI config, lockfiles, Dockerfiles and `.env` files
+are blocked even if a frame names them. A patch that does not apply, or that breaks the
+tests, never reaches GitHub.
+
+**Secrets stay local.** Prompts are redacted twice: literal values from sensitive env
+vars are replaced, and credential shapes (`ghp_…`, `AIza…`, `postgres://…`) are masked.
+`assertPromptIsClean` refuses to call the model if a secret value is still present.
+`.env` is git-ignored; only `.env.example` is committed.
+
+**No merge path.** `src/github/pr.ts` can create blobs, a tree, a commit, a branch under
+`deploy-doctor/` and a PR. It contains no merge call, and it throws if asked to use a
+protected branch.
+
+## Layout
+
+```
+src/
+  api/        Fastify app: webhook, incidents JSON, dashboard, health
+  worker/     BullMQ worker + the reproduce→patch→PR pipeline, queue setup
+  github/     Octokit client; branch + PR creation, merge-free by construction
+  sandbox/    Sandbox interface, Docker + Playwright implementation
+  llm/        Gemini client, prompt, secret redaction, diff parser, scope check
+  db/         Prisma incident store behind an interface
+  intake/     Event contract, Sentry adapter, fingerprinting, stack parsing, log tailer
+prisma/       Schema and migrations
+fixtures/     demo-app: the Day 1 target repository
+tests/        Unit tests for fingerprinting, diff parsing, scope checks, redaction
+```
+
+## Run it
+
+Prereqs: Node 20, pnpm 9, Docker.
+
+```bash
+cp .env.example .env          # then fill in GEMINI_API_KEY and GITHUB_TOKEN
+pnpm install
+pnpm db:generate
+pnpm db:migrate                # needs Postgres running
+pnpm test
+pnpm dev:api                   # http://localhost:3000/dashboard
+pnpm dev:worker                # separate terminal
+```
+
+With Docker for the whole stack:
+
+```bash
+docker compose up --build
+```
+
+The worker needs `/var/run/docker.sock`; the sandbox work root must be mounted at the
+same absolute path on the host and in the worker, otherwise the host daemon cannot bind
+the cloned repo into the app container.
+
+### Send an error
+
+```bash
+curl -X POST http://localhost:3000/webhook/errors \
+  -H 'content-type: application/json' \
+  -H 'x-deploy-doctor-token: change-me' \
+  -d '{
+    "event_id": "evt_1",
+    "message": "TypeError: Cannot read properties of undefined (reading '\''total'\'')",
+    "project_slug": "demo-reports-api",
+    "environment": "production",
+    "request": { "url": "https://demo.example.com/api/reports/summary?month=2026-11", "method": "GET" },
+    "exception": { "values": [ {
+      "type": "TypeError",
+      "value": "Cannot read properties of undefined (reading '\''total'\'')",
+      "stacktrace": { "frames": [
+        { "filename": "src/routes/reports.js", "abs_path": "/app/src/routes/reports.js", "lineno": 10, "colno": 26, "function": "getSummary", "in_app": true },
+        { "filename": "src/server.js", "abs_path": "/app/src/server.js", "lineno": 13, "colno": 5, "function": "<anonymous>", "in_app": true }
+      ] }
+    } ] }
+  }'
+```
+
+The first call returns `202` with `deduped: false`. Send it again: `200` with
+`deduped: true` and the same `incidentId`.
+
+### Tail a log instead
+
+```bash
+pnpm tail:logs ./logs/production.log
+```
+
+One error line becomes one event:
+
+```
+2026-05-01T10:00:00.000Z ERROR demo-reports-api TypeError: Cannot read properties of undefined (reading 'total') at getSummary (/app/src/routes/reports.js:10:26) at /app/src/server.js:13:5
+```
+
+## Tests
+
+```bash
+pnpm test        # vitest
+pnpm typecheck
+pnpm lint
+```
+
+The unit tests cover the three decisions that can silently ruin the pipeline:
+fingerprint stability (dedupe), diff parsing (what the model returned), and the
+file allowlist (what the agent is allowed to edit). Redaction and stack parsing have
+tests too, because they feed the first two.
+
+## Day 1 status
+
+| Area | State |
+| --- | --- |
+| Repo setup, TypeScript, ESLint, folder structure | Done |
+| Sentry-style webhook + log tailer | Done |
+| Fingerprint dedupe + Prisma storage | Done |
+| BullMQ queue + worker process | Done |
+| Sandbox (clone, boot, Playwright, trace) | Implemented, needs Docker to run |
+| Gemini patch step + diff parse + scope check | Implemented, needs `GEMINI_API_KEY` |
+| PR step (Octokit, `deploy-doctor/<id>`) | Implemented, needs `GITHUB_TOKEN` |
+| Dashboard v1 | Done: plain server-rendered page |
+| Live reproduction of the demo bug | Demo target is published; still needs Docker to run here |
+
+## Day 2
+
+- Publish the demo target and run one incident end to end, recording the trace.
+- Model fallback and patch retry (Gemini once, then a second prompt with the test output).
+- Postgres-backed test-run history so a flaky suite is visible, not just "tests failed".
+- Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
+- Auth on the dashboard and per-service webhook tokens.
