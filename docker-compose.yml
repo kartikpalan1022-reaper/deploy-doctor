@@ -1,0 +1,72 @@
+# Local stack: Postgres, Redis, the API and the worker.
+#
+# The worker needs the Docker socket because the sandbox boots the target repo in
+# a container. The sandbox work root is bind-mounted at the same absolute path in
+# the worker and on the host, so the host daemon can see the cloned repo.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: deploy_doctor
+      POSTGRES_PASSWORD: deploy_doctor
+      POSTGRES_DB: deploy_doctor
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deploy_doctor -d deploy_doctor"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: .
+    command: sh -c "npx prisma migrate deploy && node dist/api/main.js"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://deploy_doctor:deploy_doctor@postgres:5432/deploy_doctor?schema=public
+      REDIS_URL: redis://redis:6379
+      LOG_TAIL_PATH: /var/log/deploy-doctor/production.log
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./logs:/var/log/deploy-doctor:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://deploy_doctor:deploy_doctor@postgres:5432/deploy_doctor?schema=public
+      REDIS_URL: redis://redis:6379
+      SANDBOX_WORK_ROOT: /tmp/deploy-doctor/sandboxes
+      SANDBOX_IMAGE: node:20-bookworm
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Path must be identical on host and container for host-side bind mounts.
+      - /tmp/deploy-doctor/sandboxes:/tmp/deploy-doctor/sandboxes
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
