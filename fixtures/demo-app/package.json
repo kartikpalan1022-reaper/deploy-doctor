@@ -1,0 +1,14 @@
+{
+  "name": "demo-reports-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tiny Express service with one real bug, used as the Day 1 target for Deploy Doctor.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
