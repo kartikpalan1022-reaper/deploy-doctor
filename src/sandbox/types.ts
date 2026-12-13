@@ -56,6 +56,11 @@ export interface Sandbox {
   reproduce(request: ReproRequest): Promise<ReproResult>;
   readFile(workspaceDir: string, path: string, maxBytes?: number): Promise<string>;
   applyPatch(workspaceDir: string, diff: string): Promise<ApplyPatchResult>;
+  /**
+   * Put the clone back to the base commit: revert tracked edits and remove
+   * untracked files. Used between patch attempts.
+   */
+  resetWorkspace(workspaceDir: string): Promise<void>;
   runTests(workspaceDir: string, target: ReproTarget): Promise<TestRunResult>;
   /** Stop containers and delete the working copy. Called in a `finally`. */
   dispose(workspaceDir: string): Promise<void>;

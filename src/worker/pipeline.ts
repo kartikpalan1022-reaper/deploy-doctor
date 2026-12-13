@@ -3,6 +3,7 @@ import { buildPullRequestBody, type PullRequestResult } from "../github/pr.js";
 import { checkPatchScope, describeScopeViolations } from "../llm/allowlist.js";
 import { diffFilePaths, type DiffFile } from "../llm/diff.js";
 import type { PatchProposal, PatchRequest } from "../llm/gemini.js";
+import { planPatchRetry } from "../llm/patchLoop.js";
 import type { ReproTarget, Sandbox } from "../sandbox/types.js";
 
 /**
@@ -109,8 +110,7 @@ export async function runIncidentPipeline(
       return await fail(deps, incident, "Could not read any file named in the trace");
     }
 
-    await deps.store.setStatus(incident.id, "PATCHING", "Asking Gemini for a patch");
-    const proposal = await deps.model.proposePatch({
+    const baseRequest: PatchRequest = {
       errorName: incident.errorName,
       errorMessage: incident.errorMessage,
       stackTrace: incident.stackTrace,
@@ -118,34 +118,72 @@ export async function runIncidentPipeline(
       reproducedTrace: repro.trace,
       files: promptFiles,
       allowedFiles,
-    });
+    };
 
-    const patchFiles = diffFilePaths(proposal.files);
-    const scope = checkPatchScope(patchFiles, allowedFiles);
+    let proposal: PatchProposal | undefined;
+    let feedback: string | undefined;
 
-    await deps.store.savePatch(incident.id, {
-      diff: proposal.diff,
-      reason: proposal.reason,
-    });
-
-    if (!scope.ok) {
-      const reason = `Patch rejected by scope check: ${describeScopeViolations(scope)}`;
-      await deps.store.markRejected(incident.id, reason);
-      return { status: "REJECTED", reason };
-    }
-
-    const applied = await deps.sandbox.applyPatch(workspaceDir, proposal.diff);
-    if (!applied.applied) {
-      return await fail(deps, incident, `Patch does not apply: ${applied.output}`);
-    }
-
-    const tests = await deps.sandbox.runTests(workspaceDir, deps.target);
-    if (!tests.passed) {
-      return await fail(
-        deps,
-        incident,
-        `Tests failed after the patch (exit ${tests.exitCode}): ${tests.output.slice(-1500)}`,
+    for (let attempt = 1; ; attempt += 1) {
+      await deps.store.setStatus(
+        incident.id,
+        "PATCHING",
+        attempt === 1
+          ? "Asking Gemini for a patch"
+          : `Patch attempt ${attempt}: sending the failing test output`,
       );
+
+      const candidate = await deps.model.proposePatch({
+        ...baseRequest,
+        failureFeedback: feedback,
+      });
+
+      const scope = checkPatchScope(diffFilePaths(candidate.files), allowedFiles);
+
+      await deps.store.savePatch(incident.id, {
+        diff: candidate.diff,
+        reason: candidate.reason,
+      });
+
+      if (!scope.ok) {
+        const reason = `Patch rejected by scope check: ${describeScopeViolations(scope)}`;
+        await deps.store.markRejected(incident.id, reason);
+        return { status: "REJECTED", reason };
+      }
+
+      const applied = await deps.sandbox.applyPatch(workspaceDir, candidate.diff);
+      if (!applied.applied) {
+        return await fail(deps, incident, `Patch does not apply: ${applied.output}`);
+      }
+
+      const tests = await deps.sandbox.runTests(workspaceDir, deps.target);
+      if (tests.passed) {
+        proposal = candidate;
+        break;
+      }
+
+      const retry = planPatchRetry({
+        attempt,
+        failure: "tests",
+        testOutput: tests.output,
+      });
+
+      if (!retry.retry) {
+        return await fail(
+          deps,
+          incident,
+          `Tests failed after the patch (exit ${tests.exitCode}, ${retry.reason}): ${tests.output.slice(-1500)}`,
+        );
+      }
+
+      logger.warn(`incident ${incident.id}: ${retry.reason}; trying one more patch`);
+      feedback = retry.feedback;
+      // The next diff must apply to the original files, not on top of a patch
+      // that broke the suite.
+      await deps.sandbox.resetWorkspace(workspaceDir);
+    }
+
+    if (!proposal) {
+      return await fail(deps, incident, "No patched proposal was accepted");
     }
 
     await deps.store.setStatus(incident.id, "OPENING_PR", "Opening pull request");

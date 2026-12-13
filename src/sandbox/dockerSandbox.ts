@@ -157,6 +157,11 @@ export class DockerSandbox implements Sandbox {
     }
   }
 
+  async resetWorkspace(workspaceDir: string): Promise<void> {
+    await execFileAsync("git", ["checkout", "--", "."], { cwd: workspaceDir });
+    await execFileAsync("git", ["clean", "-fd"], { cwd: workspaceDir });
+  }
+
   async runTests(
     workspaceDir: string,
     target: ReproRequest["target"],
