@@ -60,6 +60,19 @@ vars are replaced, and credential shapes (`ghp_…`, `AIza…`, `postgres://…`
 `assertPromptIsClean` refuses to call the model if a secret value is still present.
 `.env` is git-ignored; only `.env.example` is committed.
 
+### Patch retry
+
+One incident gets at most two patch attempts (`src/llm/patchLoop.ts`). The second
+attempt happens only when the first patch applied but the test suite failed, because
+that is the only case where the model gets new evidence: the tail of the test output.
+The sandbox worktree is reset first, so the new diff applies to the original files.
+A scope violation, a diff that does not apply, or a model error stops at the first
+attempt: there is nothing new to show the model.
+
+If Gemini answers 429, 500, 502, 503 or 504, the client tries the next model in
+`GEMINI_FALLBACK_MODELS` before it gives up. A 400 or 401 is not retried, because a
+bad request or a bad key fails the same way on every model.
+
 **No merge path.** `src/github/pr.ts` can create blobs, a tree, a commit, a branch under
 `deploy-doctor/` and a PR. It contains no merge call, and it throws if asked to use a
 protected branch.
@@ -173,6 +186,7 @@ tests too, because they feed the first two.
 
 - Publish the demo target and run one incident end to end, recording the trace.
 - Model fallback and patch retry (Gemini once, then a second prompt with the test output).
+  Done in code: see [Patch retry](#patch-retry). Still needs a live run.
 - Postgres-backed test-run history so a flaky suite is visible, not just "tests failed".
 - Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
 - Auth on the dashboard and per-service webhook tokens.
