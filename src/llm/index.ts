@@ -11,5 +11,6 @@ export function createPatchModel(config: Config): GeminiClient {
   return new GeminiClient({
     apiKey: config.geminiApiKey,
     model: config.geminiModel,
+    fallbackModels: config.geminiFallbackModels,
   });
 }

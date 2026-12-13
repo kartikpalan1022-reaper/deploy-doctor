@@ -13,6 +13,9 @@ import {
  * files named in the trace. It gets nothing else - no .env values, no
  * credentials, no repository access. Its answer must be a unified diff plus a
  * one-paragraph reason; anything else is a failed step, not a partial success.
+ *
+ * A retry for a test failure adds the test output to the prompt. The prompt is
+ * still redacted and still checked before it is sent.
  */
 export interface PatchFileInput {
   path: string;
@@ -26,6 +29,11 @@ export interface PatchRequest {
   endpoint?: string;
   /** Trace captured in the sandbox. Preferred evidence when it exists. */
   reproducedTrace?: string;
+  /**
+   * Test output from a previous patch that applied but broke the suite.
+   * Set by the retry step only.
+   */
+  failureFeedback?: string;
   files: PatchFileInput[];
   allowedFiles: string[];
 }
@@ -59,10 +67,19 @@ const RESPONSE_SCHEMA = {
 export interface GeminiClientOptions {
   apiKey: string;
   model: string;
+  /** Tried in order when the primary model is rate limited or unavailable. */
+  fallbackModels?: string[];
 }
 
 export class GeminiClient {
   constructor(private readonly options: GeminiClientOptions) {}
+
+  /** Primary model first, then each fallback, without duplicates. */
+  modelList(): string[] {
+    return [...new Set([this.options.model, ...(this.options.fallbackModels ?? [])])]
+      .map((model) => model.trim())
+      .filter((model) => model.length > 0);
+  }
 
   buildPrompt(request: PatchRequest): string {
     const fileBlocks = request.files
@@ -91,6 +108,8 @@ export class GeminiClient {
         ? `Reproduction trace (from the sandbox):\n${request.reproducedTrace}`
         : "",
       "",
+      request.failureFeedback ? `Previous attempt:\n${request.failureFeedback}` : "",
+      "",
       "Files under investigation:",
       fileBlocks,
     ]
@@ -106,8 +125,42 @@ export class GeminiClient {
     // Never send a prompt that still contains a value from our own environment.
     assertPromptIsClean(prompt, collectSecretValues());
 
+    const models = this.modelList();
+    if (models.length === 0) {
+      throw new GeminiError("No Gemini model is configured");
+    }
+
+    for (const model of models) {
+      try {
+        const text = await this.callModel(model, prompt);
+        const { patch, reason } = parseModelAnswer(text);
+        const diff = extractDiffBlock(patch);
+
+        return {
+          diff,
+          reason: reason.trim() || `Patch for ${request.errorName}`,
+          files: parseUnifiedDiff(diff),
+          model,
+        };
+      } catch (error) {
+        const moreModels = model !== models[models.length - 1];
+        if (
+          error instanceof GeminiError &&
+          isRetryableModelStatus(error.status) &&
+          moreModels
+        ) {
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    throw new GeminiError("Every configured Gemini model failed");
+  }
+
+  private async callModel(model: string, prompt: string): Promise<string> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      this.options.model,
+      model,
     )}:generateContent`;
 
     const response = await fetch(url, {
@@ -134,18 +187,16 @@ export class GeminiClient {
       );
     }
 
-    const { patch, reason } = parseModelAnswer(
-      extractText((await response.json()) as GeminiResponse),
-    );
-    const diff = extractDiffBlock(patch);
-
-    return {
-      diff,
-      reason: reason.trim() || `Patch for ${request.errorName}`,
-      files: parseUnifiedDiff(diff),
-      model: this.options.model,
-    };
+    return extractText((await response.json()) as GeminiResponse);
   }
+}
+
+/**
+ * A second model only helps for a temporary condition. A bad request or a bad
+ * key fails the same way on every model, so that error is surfaced at once.
+ */
+export function isRetryableModelStatus(status?: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
 interface GeminiResponse {

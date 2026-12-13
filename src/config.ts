@@ -37,6 +37,8 @@ const configSchema = z.object({
 
   geminiApiKey: z.string().optional(),
   geminiModel: z.string().default("gemini-2.5-flash"),
+  /** Tried in order when the primary model is rate limited or unavailable. */
+  geminiFallbackModels: z.array(z.string().min(1)).default([]),
 
   githubToken: z.string().optional(),
   githubTargetRepo: z
@@ -47,6 +49,15 @@ const configSchema = z.object({
 });
 
 export type Config = z.infer<typeof configSchema>;
+
+/** "a, b" from one env var becomes an array; empty becomes the schema default. */
+function parseList(value?: string): string[] | undefined {
+  const items = (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return items.length > 0 ? items : undefined;
+}
 
 let cached: Config | undefined;
 
@@ -76,6 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     geminiApiKey: env.GEMINI_API_KEY || undefined,
     geminiModel: env.GEMINI_MODEL,
+    geminiFallbackModels: parseList(env.GEMINI_FALLBACK_MODELS),
     githubToken: env.GITHUB_TOKEN || undefined,
     githubTargetRepo: env.GITHUB_TARGET_REPO,
     githubBaseBranch: env.GITHUB_BASE_BRANCH,
