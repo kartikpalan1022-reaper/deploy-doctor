@@ -7,6 +7,7 @@ import { InvalidErrorEvent } from "../intake/event.js";
 import { ingestErrorEvent, type IngestResult } from "../intake/ingest.js";
 import { toErrorEvent } from "../intake/sentry.js";
 import { renderDashboard } from "./dashboard.js";
+import { renderIncidentDetail, renderNotFound } from "./incidentDetail.js";
 
 export interface AppDeps {
   config: Config;
@@ -82,6 +83,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return reply
       .header("content-type", "text/html; charset=utf-8")
       .send(renderDashboard(incidents));
+  });
+
+  app.get("/dashboard/incidents/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const incident = await deps.store.get(id);
+    reply.header("content-type", "text/html; charset=utf-8");
+    if (!incident) {
+      return reply.code(404).send(renderNotFound(id));
+    }
+    return reply.send(renderIncidentDetail(incident));
   });
 
   app.get("/", async (_request, reply) => reply.redirect("/dashboard"));
