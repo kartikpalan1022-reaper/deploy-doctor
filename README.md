@@ -77,11 +77,23 @@ bad request or a bad key fails the same way on every model.
 `deploy-doctor/` and a PR. It contains no merge call, and it throws if asked to use a
 protected branch.
 
+### Incident detail page
+
+`GET /dashboard/incidents/<id>` is a server-rendered page for one incident. It shows:
+
+- the pull request status: an open PR link and branch, or the reason no PR was opened,
+- the error message and stack trace,
+- the patch reason and the diff, with added and removed lines marked,
+- the files named in the trace and the sandbox log (the last 400 lines).
+
+Every incident on the dashboard links to its page. Unknown ids return a 404 page.
+All fields are HTML-escaped, because the error text and the model output are untrusted.
+
 ## Layout
 
 ```
 src/
-  api/        Fastify app: webhook, incidents JSON, dashboard, health
+  api/        Fastify app: webhook, incidents JSON, dashboard list and detail pages, health
   worker/     BullMQ worker + the reproduce→patch→PR pipeline, queue setup
   github/     Octokit client; branch + PR creation, merge-free by construction
   sandbox/    Sandbox interface, Docker + Playwright implementation
@@ -90,7 +102,7 @@ src/
   intake/     Event contract, Sentry adapter, fingerprinting, stack parsing, log tailer
 prisma/       Schema and migrations
 fixtures/     demo-app: the Day 1 target repository
-tests/        Unit tests for fingerprinting, diff parsing, scope checks, redaction
+tests/        Unit tests for fingerprinting, diff parsing, scope checks, redaction, API pages
 ```
 
 ## Run it
@@ -189,4 +201,5 @@ tests too, because they feed the first two.
   Done in code: see [Patch retry](#patch-retry). Still needs a live run.
 - Postgres-backed test-run history so a flaky suite is visible, not just "tests failed".
 - Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
+  Done in code: see [Incident detail page](#incident-detail-page). Still needs a live run.
 - Auth on the dashboard and per-service webhook tokens.
