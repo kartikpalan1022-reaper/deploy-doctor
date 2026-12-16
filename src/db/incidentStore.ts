@@ -44,6 +44,25 @@ export interface IncidentRecord {
   lastSeenAt: Date;
 }
 
+export interface TestRunRecord {
+  id: string;
+  incidentId: string;
+  attempt: number;
+  passed: boolean;
+  exitCode: number;
+  durationMs: number | null;
+  output: string;
+  createdAt: Date;
+}
+
+export interface SaveTestRunInput {
+  attempt: number;
+  passed: boolean;
+  exitCode: number;
+  durationMs?: number;
+  output: string;
+}
+
 export interface TouchIncidentResult {
   incident: IncidentRecord;
   /** False when the fingerprint already existed (deduped). */
@@ -74,6 +93,10 @@ export interface IncidentStore {
   ): Promise<void>;
   markFailed(id: string, reason: string): Promise<void>;
   markRejected(id: string, reason: string): Promise<void>;
+  /** Append a sandbox test run. Every attempt is kept for flaky-suite history. */
+  saveTestRun(incidentId: string, input: SaveTestRunInput): Promise<void>;
+  /** Test runs for one incident, oldest attempt first. */
+  listTestRuns(incidentId: string): Promise<TestRunRecord[]>;
   list(limit?: number): Promise<IncidentRecord[]>;
 }
 
@@ -239,6 +262,40 @@ export class PrismaIncidentStore implements IncidentStore {
     });
   }
 
+  async saveTestRun(
+    incidentId: string,
+    input: SaveTestRunInput,
+  ): Promise<void> {
+    await this.prisma.incident.update({
+      where: { id: incidentId },
+      data: {
+        testRuns: {
+          create: {
+            attempt: input.attempt,
+            passed: input.passed,
+            exitCode: input.exitCode,
+            durationMs: input.durationMs ?? null,
+            output: input.output.slice(0, 20_000),
+          },
+        },
+        events: {
+          create: {
+            stage: "test_run",
+            message: `Attempt ${input.attempt}: tests ${input.passed ? "passed" : "failed"} (exit ${input.exitCode})`,
+          },
+        },
+      },
+    });
+  }
+
+  async listTestRuns(incidentId: string): Promise<TestRunRecord[]> {
+    const runs = await this.prisma.testRun.findMany({
+      where: { incidentId },
+      orderBy: [{ attempt: "asc" }, { createdAt: "asc" }],
+    });
+    return runs.map(toTestRunRecord);
+  }
+
   async list(limit = 50): Promise<IncidentRecord[]> {
     const incidents = await this.prisma.incident.findMany({
       orderBy: { lastSeenAt: "desc" },
@@ -297,6 +354,28 @@ function toRecord(row: {
     failureReason: row.failureReason,
     firstSeenAt: row.firstSeenAt,
     lastSeenAt: row.lastSeenAt,
+  };
+}
+
+function toTestRunRecord(row: {
+  id: string;
+  incidentId: string;
+  attempt: number;
+  passed: boolean;
+  exitCode: number;
+  durationMs: number | null;
+  output: string;
+  createdAt: Date;
+}): TestRunRecord {
+  return {
+    id: row.id,
+    incidentId: row.incidentId,
+    attempt: row.attempt,
+    passed: row.passed,
+    exitCode: row.exitCode,
+    durationMs: row.durationMs,
+    output: row.output,
+    createdAt: row.createdAt,
   };
 }
 
