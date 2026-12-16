@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderIncidentDetail, renderNotFound } from "../src/api/incidentDetail.js";
-import type { IncidentRecord } from "../src/db/incidentStore.js";
+import type { IncidentRecord, TestRunRecord } from "../src/db/incidentStore.js";
 
 function makeIncident(overrides: Partial<IncidentRecord> = {}): IncidentRecord {
   return {
@@ -28,6 +28,20 @@ function makeIncident(overrides: Partial<IncidentRecord> = {}): IncidentRecord {
     failureReason: null,
     firstSeenAt: new Date("2026-05-01T10:00:00.000Z"),
     lastSeenAt: new Date("2026-05-01T10:05:00.000Z"),
+    ...overrides,
+  };
+}
+
+function makeTestRun(overrides: Partial<TestRunRecord> = {}): TestRunRecord {
+  return {
+    id: "run_1",
+    incidentId: "inc_1",
+    attempt: 1,
+    passed: false,
+    exitCode: 1,
+    durationMs: 2500,
+    output: "FAIL src/routes/reports.test.js",
+    createdAt: new Date("2026-05-01T10:02:00.000Z"),
     ...overrides,
   };
 }
@@ -77,6 +91,23 @@ describe("renderIncidentDetail", () => {
     expect(html).toContain("No pull request was opened");
     expect(html).toContain("Tests failed after the patch");
     expect(html).toContain("No patch was proposed.");
+  });
+
+  it("shows the test-run history and the flaky signal", () => {
+    const html = renderIncidentDetail(makeIncident(), [
+      makeTestRun({ attempt: 1, passed: false, exitCode: 1 }),
+      makeTestRun({ id: "run_2", attempt: 2, passed: true, exitCode: 0 }),
+    ]);
+
+    expect(html).toContain("Test runs");
+    expect(html).toContain("Tests gave mixed results");
+    expect(html).toContain("FAIL src/routes/reports.test.js");
+  });
+
+  it("shows the empty test-run state when no runs exist", () => {
+    const html = renderIncidentDetail(makeIncident(), []);
+
+    expect(html).toContain("No test runs recorded");
   });
 
   it("has a back link to the dashboard", () => {

@@ -1,4 +1,4 @@
-import type { IncidentRecord } from "../db/incidentStore.js";
+import type { IncidentRecord, TestRunRecord } from "../db/incidentStore.js";
 import { shortFingerprint } from "../intake/fingerprint.js";
 import { renderDiff } from "./diffView.js";
 import {
@@ -10,12 +10,16 @@ import {
 } from "./html.js";
 import { renderSandboxLog } from "./logView.js";
 import { summarizePullRequest } from "./prStatus.js";
+import { renderTestRuns } from "./testRunView.js";
 
 /**
  * Incident detail page: one incident, the PR status, the patch diff and the
  * sandbox log on a single server-rendered page. No client bundle.
  */
-export function renderIncidentDetail(incident: IncidentRecord): string {
+export function renderIncidentDetail(
+  incident: IncidentRecord,
+  testRuns: TestRunRecord[] = [],
+): string {
   const pr = summarizePullRequest(incident);
   const prLink = pr.url
     ? `<p><a href="${escapeHtml(pr.url)}" rel="noreferrer noopener" target="_blank">${escapeHtml(pr.url)}</a></p>`
@@ -72,6 +76,11 @@ export function renderIncidentDetail(incident: IncidentRecord): string {
     <h2>Patch</h2>
     ${patchReason}
     ${renderDiff(incident.patchDiff)}
+  </section>
+
+  <section>
+    <h2>Test runs</h2>
+    ${renderTestRuns(testRuns)}
   </section>
 
   <section>

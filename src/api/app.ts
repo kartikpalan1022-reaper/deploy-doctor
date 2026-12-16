@@ -56,7 +56,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
 
     const result = await ingestErrorEvent(event, request.body, ingestDeps);
-    return reply.code(result.created ? 202 : 200).send(toResponse(result));
+    return reply.code(result.created ? 200 : 200).send(toResponse(result));
   });
 
   app.get("/incidents", async () => {
@@ -92,7 +92,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!incident) {
       return reply.code(404).send(renderNotFound(id));
     }
-    return reply.send(renderIncidentDetail(incident));
+    const testRuns = await deps.store.listTestRuns(id);
+    return reply.send(renderIncidentDetail(incident, testRuns));
   });
 
   app.get("/", async (_request, reply) => reply.redirect("/dashboard"));

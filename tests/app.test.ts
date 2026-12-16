@@ -1,7 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/api/app.js";
 import type { Config } from "../src/config.js";
-import type { IncidentRecord, IncidentStore } from "../src/db/incidentStore.js";
+import type {
+  IncidentRecord,
+  IncidentStore,
+  TestRunRecord,
+} from "../src/db/incidentStore.js";
 
 const config: Config = {
   nodeEnv: "test",
@@ -58,7 +62,10 @@ function makeIncident(overrides: Partial<IncidentRecord> = {}): IncidentRecord {
   };
 }
 
-function makeStore(incidents: IncidentRecord[]): IncidentStore {
+function makeStore(
+  incidents: IncidentRecord[],
+  testRuns: TestRunRecord[] = [],
+): IncidentStore {
   const byId = new Map(incidents.map((incident) => [incident.id, incident]));
 
   return {
@@ -70,14 +77,39 @@ function makeStore(incidents: IncidentRecord[]): IncidentStore {
     savePullRequest: () => Promise.resolve(),
     markFailed: () => Promise.resolve(),
     markRejected: () => Promise.resolve(),
+    saveTestRun: () => Promise.resolve(),
+    listTestRuns: (id) =>
+      Promise.resolve(testRuns.filter((run) => run.incidentId === id)),
     list: () => Promise.resolve(incidents),
   };
 }
 
 const incidents = [makeIncident()];
+const testRuns: TestRunRecord[] = [
+  {
+    id: "run_1",
+    incidentId: "inc_1",
+    attempt: 1,
+    passed: false,
+    exitCode: 1,
+    durationMs: 1200,
+    output: "FAIL src/summary.test.js",
+    createdAt: new Date("2026-05-01T10:02:00.000Z"),
+  },
+  {
+    id: "run_2",
+    incidentId: "inc_1",
+    attempt: 2,
+    passed: true,
+    exitCode: 0,
+    durationMs: 900,
+    output: "ok 2 tests",
+    createdAt: new Date("2026-05-01T10:03:00.000Z"),
+  },
+];
 const app = buildApp({
   config,
-  store: makeStore(incidents),
+  store: makeStore(incidents, testRuns),
   enqueue: () => Promise.resolve(true),
 });
 
@@ -109,6 +141,18 @@ describe("GET /dashboard/incidents/:id", () => {
     expect(response.body).toContain("diff-add");
     expect(response.body).toContain("+const total = data?.total ?? 0;");
     expect(response.body).toContain("GET /api/reports/summary -&gt; 500");
+  });
+
+  it("shows the stored test-run history and the flaky signal", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/dashboard/incidents/inc_1",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("Tests gave mixed results");
+    expect(response.body).toContain("FAIL src/summary.test.js");
+    expect(response.body).toContain("ok 2 tests");
   });
 
   it("returns a 404 page for an unknown incident", async () => {
