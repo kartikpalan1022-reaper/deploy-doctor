@@ -155,7 +155,15 @@ export async function runIncidentPipeline(
         return await fail(deps, incident, `Patch does not apply: ${applied.output}`);
       }
 
+      const testStartedAt = Date.now();
       const tests = await deps.sandbox.runTests(workspaceDir, deps.target);
+      await deps.store.saveTestRun(incident.id, {
+        attempt,
+        passed: tests.passed,
+        exitCode: tests.exitCode,
+        durationMs: Date.now() - testStartedAt,
+        output: tests.output,
+      });
       if (tests.passed) {
         proposal = candidate;
         break;
