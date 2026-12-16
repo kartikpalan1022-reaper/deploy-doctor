@@ -89,6 +89,17 @@ protected branch.
 Every incident on the dashboard links to its page. Unknown ids return a 404 page.
 All fields are HTML-escaped, because the error text and the model output are untrusted.
 
+### Test-run history
+
+Every sandbox test run is saved in Postgres (`TestRun`, one row per patch attempt) with
+the attempt number, pass/fail, exit code, duration and the tail of the output. The
+pipeline writes the row before it looks at the result, so a failed run is kept too.
+
+The incident detail page shows the runs oldest first. When the same suite passed on
+one run and failed on another, the page marks the suite as flaky ("Tests gave mixed
+results") instead of showing only the final "tests failed". Each run has a collapsible
+output block so you can see what the suite printed.
+
 ## Layout
 
 ```
@@ -200,6 +211,7 @@ tests too, because they feed the first two.
 - Model fallback and patch retry (Gemini once, then a second prompt with the test output).
   Done in code: see [Patch retry](#patch-retry). Still needs a live run.
 - Postgres-backed test-run history so a flaky suite is visible, not just "tests failed".
+  Done in code: see [Test-run history](#test-run-history). Still needs a live run with Postgres.
 - Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
   Done in code: see [Incident detail page](#incident-detail-page). Still needs a live run.
 - Auth on the dashboard and per-service webhook tokens.
