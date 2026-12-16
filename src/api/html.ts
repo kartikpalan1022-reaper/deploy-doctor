@@ -60,4 +60,12 @@ export const PAGE_STYLE = `
   .diff-meta { color: #666; }
   .files { margin: .25rem 0; padding-left: 1.1rem; font-size: .85rem; }
   .back { font-size: .85rem; }
+  .test-label { font-weight: 600; margin: 0 0 .25rem; }
+  .test-passed, .test-pass { color: #067d3a; }
+  .test-failed, .test-fail { color: #b3261e; }
+  .test-flaky { color: #8a5a00; }
+  .test-summary { margin-bottom: .75rem; }
+  details { margin: .25rem 0; }
+  summary { cursor: pointer; font-size: .8rem; }
+  pre.log { max-height: 360px; overflow-y: auto; }
 `;
