@@ -56,7 +56,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
 
     const result = await ingestErrorEvent(event, request.body, ingestDeps);
-    return reply.code(result.created ? 200 : 200).send(toResponse(result));
+    return reply.code(result.created ? 202 : 200).send(toResponse(result));
   });
 
   app.get("/incidents", async () => {
