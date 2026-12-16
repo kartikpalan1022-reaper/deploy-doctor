@@ -56,7 +56,8 @@ model Incident {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  events IncidentEvent[]
+  events   IncidentEvent[]
+  testRuns TestRun[]
 
   @@index([status])
   @@index([createdAt])
@@ -73,4 +74,21 @@ model IncidentEvent {
   createdAt  DateTime @default(now())
 
   @@index([incidentId, createdAt])
+}
+
+/// One sandbox test run after a patch attempt. Every attempt is kept, not just
+/// the last one, so a suite that passes on one run and fails on another is
+/// visible instead of collapsing to "tests failed".
+model TestRun {
+  id         String   @id @default(cuid())
+  incidentId String
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  attempt    Int
+  passed     Boolean
+  exitCode   Int
+  durationMs Int?
+  output     String
+  createdAt  DateTime @default(now())
+
+  @@index([incidentId, attempt])
 }
