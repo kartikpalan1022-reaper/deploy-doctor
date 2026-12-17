@@ -1,11 +1,11 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
-import { timingSafeEqual } from "node:crypto";
+import Fastify, { type FastifyInstance } from "fastify";
 import type { Config } from "../config.js";
 import type { IncidentStore } from "../db/incidentStore.js";
 import type { ErrorEvent } from "../intake/event.js";
 import { InvalidErrorEvent } from "../intake/event.js";
 import { ingestErrorEvent, type IngestResult } from "../intake/ingest.js";
 import { toErrorEvent } from "../intake/sentry.js";
+import { isDashboardAuthorized, isWebhookAuthorized } from "./auth.js";
 import { renderDashboard } from "./dashboard.js";
 import { renderIncidentDetail, renderNotFound } from "./incidentDetail.js";
 
@@ -40,8 +40,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.get("/healthz", () => ({ ok: true }));
 
+  // The dashboard pages and the incidents JSON all show incident data, so they
+  // share one HTTP Basic guard. The webhook and health check stay open.
+  app.addHook("onRequest", async (request, reply) => {
+    if (!needsDashboardAuth(request.url)) return;
+    if (isDashboardAuthorized(deps.config, request.headers.authorization)) return;
+    return reply
+      .header("www-authenticate", 'Basic realm="Deploy Doctor", charset="UTF-8"')
+      .code(401)
+      .send({ error: "authentication required" });
+  });
+
   app.post("/webhook/errors", async (request, reply) => {
-    if (!isAuthorized(request, deps.config.webhookToken)) {
+    const provided = request.headers["x-deploy-doctor-token"];
+    if (typeof provided !== "string" || provided.length === 0) {
       return reply.code(401).send({ error: "invalid webhook token" });
     }
 
@@ -53,6 +65,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         return reply.code(422).send({ error: error.message, issues: error.issues });
       }
       throw error;
+    }
+
+    // The service comes from the event, so the token check waits for the parse.
+    if (!isWebhookAuthorized(deps.config, event.service, provided)) {
+      return reply.code(401).send({ error: "invalid webhook token" });
     }
 
     const result = await ingestErrorEvent(event, request.body, ingestDeps);
@@ -106,14 +123,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   return app;
 }
 
-function isAuthorized(request: FastifyRequest, expected: string): boolean {
-  const provided = request.headers["x-deploy-doctor-token"];
-  if (typeof provided !== "string") return false;
-
-  const providedBuffer = Buffer.from(provided);
-  const expectedBuffer = Buffer.from(expected);
-  if (providedBuffer.length !== expectedBuffer.length) return false;
-  return timingSafeEqual(providedBuffer, expectedBuffer);
+/** Paths that show incident data: the dashboard pages and the incidents JSON. */
+function needsDashboardAuth(url: string): boolean {
+  const path = url.split("?")[0] ?? "/";
+  return path === "/incidents" || path === "/dashboard" || path.startsWith("/dashboard/");
 }
 
 function toResponse(result: IngestResult) {

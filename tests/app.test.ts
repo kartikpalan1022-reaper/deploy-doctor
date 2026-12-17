@@ -12,9 +12,11 @@ const config: Config = {
   logLevel: "silent",
   apiPort: 3000,
   dashboardBaseUrl: "http://localhost:3000",
+  dashboardUser: "admin",
   databaseUrl: "postgresql://u:p@localhost:5432/db?schema=public",
   redisUrl: "redis://localhost:6379",
   webhookToken: "test-token",
+  webhookTokens: {},
   logTailPollMs: 1000,
   sandboxImage: "node:20-bookworm",
   sandboxTimeoutMs: 240_000,
@@ -113,8 +115,36 @@ const app = buildApp({
   enqueue: () => Promise.resolve(true),
 });
 
+const securedConfig: Config = {
+  ...config,
+  dashboardUser: "ops",
+  dashboardPassword: "s3cret",
+  webhookTokens: {
+    "demo-reports-api": "svc-token",
+    "payments-api": "pay-token",
+  },
+};
+
+function makeIngestStore(): IncidentStore {
+  return {
+    ...makeStore(incidents, testRuns),
+    touch: () =>
+      Promise.resolve({
+        incident: makeIncident({ id: "inc_new", status: "RECEIVED" }),
+        created: true,
+      }),
+  };
+}
+
+const securedApp = buildApp({
+  config: securedConfig,
+  store: makeIngestStore(),
+  enqueue: () => Promise.resolve(true),
+});
+
 afterAll(async () => {
   await app.close();
+  await securedApp.close();
 });
 
 describe("GET /dashboard", () => {
@@ -164,5 +194,120 @@ describe("GET /dashboard/incidents/:id", () => {
     expect(response.statusCode).toBe(404);
     expect(response.headers["content-type"]).toContain("text/html");
     expect(response.body).toContain("Incident not found");
+  });
+});
+
+function basicAuth(user: string, password: string): string {
+  return `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+}
+
+function sentryPayload(service: string) {
+  return {
+    event_id: "evt_1",
+    message: "TypeError: boom",
+    project_slug: service,
+    environment: "production",
+  };
+}
+
+describe("dashboard auth", () => {
+  it("asks for credentials when the dashboard password is set", async () => {
+    const response = await securedApp.inject({ method: "GET", url: "/dashboard" });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["www-authenticate"]).toContain("Basic");
+  });
+
+  it("rejects a wrong password and accepts the configured login", async () => {
+    const wrong = await securedApp.inject({
+      method: "GET",
+      url: "/dashboard",
+      headers: { authorization: basicAuth("ops", "wrong") },
+    });
+    expect(wrong.statusCode).toBe(401);
+
+    const ok = await securedApp.inject({
+      method: "GET",
+      url: "/dashboard",
+      headers: { authorization: basicAuth("ops", "s3cret") },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toContain("Deploy Doctor");
+  });
+
+  it("guards the incident detail page and the incidents JSON", async () => {
+    const detail = await securedApp.inject({
+      method: "GET",
+      url: "/dashboard/incidents/inc_1",
+    });
+    expect(detail.statusCode).toBe(401);
+
+    const json = await securedApp.inject({ method: "GET", url: "/incidents" });
+    expect(json.statusCode).toBe(401);
+
+    const jsonOk = await securedApp.inject({
+      method: "GET",
+      url: "/incidents",
+      headers: { authorization: basicAuth("ops", "s3cret") },
+    });
+    expect(jsonOk.statusCode).toBe(200);
+    expect(jsonOk.json()).toMatchObject({ incidents: [{ id: "inc_1" }] });
+  });
+
+  it("leaves the health check open", async () => {
+    const health = await securedApp.inject({ method: "GET", url: "/healthz" });
+    expect(health.statusCode).toBe(200);
+  });
+});
+
+describe("POST /webhook/errors auth", () => {
+  it("accepts the token of the event's own service", async () => {
+    const response = await securedApp.inject({
+      method: "POST",
+      url: "/webhook/errors",
+      headers: { "x-deploy-doctor-token": "svc-token" },
+      payload: sentryPayload("demo-reports-api"),
+    });
+
+    expect(response.statusCode).toBe(202);
+  });
+
+  it("rejects another service's token and the shared token for a service with its own", async () => {
+    const otherService = await securedApp.inject({
+      method: "POST",
+      url: "/webhook/errors",
+      headers: { "x-deploy-doctor-token": "pay-token" },
+      payload: sentryPayload("demo-reports-api"),
+    });
+    expect(otherService.statusCode).toBe(401);
+
+    const shared = await securedApp.inject({
+      method: "POST",
+      url: "/webhook/errors",
+      headers: { "x-deploy-doctor-token": "test-token" },
+      payload: sentryPayload("demo-reports-api"),
+    });
+    expect(shared.statusCode).toBe(401);
+  });
+
+  it("falls back to the shared token for a service without its own token", async () => {
+    const response = await securedApp.inject({
+      method: "POST",
+      url: "/webhook/errors",
+      headers: { "x-deploy-doctor-token": "test-token" },
+      payload: sentryPayload("other-service"),
+    });
+
+    expect(response.statusCode).toBe(202);
+  });
+
+  it("rejects a request without a token", async () => {
+    const response = await securedApp.inject({
+      method: "POST",
+      url: "/webhook/errors",
+      payload: sentryPayload("demo-reports-api"),
+    });
+
+    expect(response.statusCode).toBe(401);
   });
 });
