@@ -11,11 +11,16 @@ const configSchema = z.object({
   logLevel: z.string().default("info"),
   apiPort: z.coerce.number().int().positive().default(3000),
   dashboardBaseUrl: z.string().url().default("http://localhost:3000"),
+  dashboardUser: z.string().min(1).default("admin"),
+  /** Empty disables dashboard login outside production. Required in production. */
+  dashboardPassword: z.string().optional(),
 
   databaseUrl: z.string().min(1),
   redisUrl: z.string().min(1).default("redis://localhost:6379"),
 
   webhookToken: z.string().min(1).default("change-me"),
+  /** Per-service webhook tokens keyed by service slug; they take precedence over the shared token. */
+  webhookTokens: z.record(z.string().min(1), z.string().min(1)).default({}),
   logTailPath: z.string().optional(),
   logTailPollMs: z.coerce.number().int().positive().default(1000),
 
@@ -59,19 +64,54 @@ function parseList(value?: string): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/**
+ * "slug=token,slug2=token2" from one env var becomes a map. Bad entries fail
+ * loudly and never echo the token value back in the error message.
+ */
+export function parseServiceTokens(value?: string): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  const entries = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  for (const entry of entries) {
+    const separator = entry.indexOf("=");
+    const service = separator === -1 ? "" : entry.slice(0, separator).trim();
+    const token = separator === -1 ? "" : entry.slice(separator + 1).trim();
+    if (!service || !token || /\s/.test(service) || /\s/.test(token)) {
+      throw new Error(
+        "Invalid configuration: every WEBHOOK_TOKENS entry must look like service=token",
+      );
+    }
+    if (service in tokens) {
+      throw new Error(
+        `Invalid configuration: WEBHOOK_TOKENS lists service "${service}" twice`,
+      );
+    }
+    tokens[service] = token;
+  }
+  return tokens;
+}
+
 let cached: Config | undefined;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (cached) return cached;
+
+  const webhookTokens = parseServiceTokens(env.WEBHOOK_TOKENS);
 
   const parsed = configSchema.safeParse({
     nodeEnv: env.NODE_ENV,
     logLevel: env.LOG_LEVEL,
     apiPort: env.API_PORT,
     dashboardBaseUrl: env.DASHBOARD_BASE_URL,
+    dashboardUser: env.DASHBOARD_USER,
+    dashboardPassword: env.DASHBOARD_PASSWORD || undefined,
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,
     webhookToken: env.WEBHOOK_TOKEN,
+    webhookTokens,
     logTailPath: env.LOG_TAIL_PATH || undefined,
     logTailPollMs: env.LOG_TAIL_POLL_MS,
     sandboxImage: env.SANDBOX_IMAGE,
@@ -100,6 +140,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${issues}`);
   }
 
+  if (parsed.data.nodeEnv === "production" && !parsed.data.dashboardPassword) {
+    throw new Error(
+      "Invalid configuration: DASHBOARD_PASSWORD is required when NODE_ENV=production",
+    );
+  }
+
   cached = parsed.data;
   return cached;
 }
@@ -114,6 +160,8 @@ export const SECRET_CONFIG_KEYS = [
   "databaseUrl",
   "redisUrl",
   "webhookToken",
+  "webhookTokens",
+  "dashboardPassword",
   "geminiApiKey",
   "githubToken",
 ] as const satisfies readonly (keyof Config)[];
