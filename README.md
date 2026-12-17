@@ -100,6 +100,27 @@ one run and failed on another, the page marks the suite as flaky ("Tests gave mi
 results") instead of showing only the final "tests failed". Each run has a collapsible
 output block so you can see what the suite printed.
 
+### Dashboard login and webhook tokens
+
+`/dashboard`, `/dashboard/incidents/<id>` and `/incidents` are behind HTTP Basic
+auth when `DASHBOARD_PASSWORD` is set. The user name comes from `DASHBOARD_USER`
+(default `admin`). In production a missing password is a configuration error, so
+the dashboard never starts open by accident. `/healthz` and `/webhook/errors`
+never ask for the dashboard login.
+
+Webhook tokens can be split per service. `WEBHOOK_TOKENS` takes `service=token`
+pairs separated by commas:
+
+```
+WEBHOOK_TOKENS=demo-reports-api=token-a,payments-api=token-b
+```
+
+The service comes from the event (`project_slug` in Sentry). A service with its
+own token accepts only that token, so one leaked token cannot post errors for
+another service. Services without an entry fall back to the shared
+`WEBHOOK_TOKEN`. Tokens are compared in constant time, and the values are never
+logged or sent to the model.
+
 ## Layout
 
 ```
@@ -215,3 +236,5 @@ tests too, because they feed the first two.
 - Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
   Done in code: see [Incident detail page](#incident-detail-page). Still needs a live run.
 - Auth on the dashboard and per-service webhook tokens.
+  Done in code: see [Dashboard login and webhook tokens](#dashboard-login-and-webhook-tokens).
+  Still needs a live run.
