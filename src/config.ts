@@ -41,7 +41,7 @@ const configSchema = z.object({
   }),
 
   geminiApiKey: z.string().optional(),
-  geminiModel: z.string().default("gemini-2.5-flash"),
+  geminiModel: z.string().default("gemini-3.5-flash-lite"),
   /** Tried in order when the primary model is rate limited or unavailable. */
   geminiFallbackModels: z.array(z.string().min(1)).default([]),
 
