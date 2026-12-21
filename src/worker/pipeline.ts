@@ -71,7 +71,13 @@ export async function runIncidentPipeline(
     await deps.store.setStatus(incident.id, "REPRODUCING", "Cloning and booting target repo");
 
     const repro = await deps.sandbox.reproduce({
-      target: deps.target,
+      target: {
+        ...deps.target,
+        // Reproduce the endpoint that failed in production, query string included
+        // (for example /api/reports/summary?month=2026-11).
+        endpoint: incident.endpoint ?? deps.target.endpoint,
+        httpMethod: incident.httpMethod ?? deps.target.httpMethod,
+      },
       productionStackTrace: incident.stackTrace,
       timeoutMs: deps.timeoutMs,
     });
