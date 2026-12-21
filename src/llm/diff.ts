@@ -55,11 +55,18 @@ export function extractDiffBlock(response: string): string {
     throw new DiffParseError("Response contains no unified diff");
   }
 
-  return lines
-    .slice(start)
-    .join("\n")
-    .replace(/\s+$/, "")
-    .concat("\n");
+  const body = lines.slice(start);
+  // Drop trailing blank lines, but keep a whitespace-only line that is the last
+  // context line of the last hunk (it starts with a space in git format).
+  while (body.at(-1) === "") {
+    body.pop();
+  }
+  const fenceAt = body.findIndex((line) => line.startsWith("```"));
+  if (fenceAt !== -1) {
+    body.length = fenceAt;
+  }
+
+  return `${body.join("\n")}\n`;
 }
 
 interface FileBuilder {

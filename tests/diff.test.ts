@@ -151,6 +151,12 @@ This fixes the null check.`;
     expect(extractDiffBlock(twoFileDiff)).toBe(twoFileDiff);
   });
 
+  it("keeps a trailing blank context line that is only a space", () => {
+    const diff =
+      "diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -2,3 +2,3 @@\n function f() {\n-  old();\n+  new();\n \n";
+    expect(extractDiffBlock(diff)).toBe(diff);
+  });
+
   it("throws when the response has no diff at all", () => {
     expect(() => extractDiffBlock("I could not fix this.")).toThrow(
       /no unified diff/,
