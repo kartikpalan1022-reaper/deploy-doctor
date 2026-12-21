@@ -12,6 +12,9 @@ cd "$(dirname "$0")/.."
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
+# Use the pinned pnpm from package.json. A global pnpm may need a newer Node.
+pnpm_run() { npx --yes pnpm@9.12.3 "$@"; }
+
 # --- .env -------------------------------------------------------------------
 if [ ! -f .env ]; then
   log "Creating .env from .env.example"
@@ -51,11 +54,23 @@ log "Checking the sandbox image (${SANDBOX_IMAGE:-node:20-bookworm})"
 docker image inspect "${SANDBOX_IMAGE:-node:20-bookworm}" >/dev/null 2>&1 \
   || docker pull "${SANDBOX_IMAGE:-node:20-bookworm}"
 
+if [ ! -d node_modules/.prisma/client ]; then
+  log "Installing dependencies"
+  pnpm_run install --frozen-lockfile
+  pnpm_run db:generate
+fi
+
+if ! compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium-*" >/dev/null; then
+  log "Installing Chromium for the repro step"
+  sudo env "PATH=$PATH" npx playwright install-deps chromium || true
+  pnpm_run exec playwright install chromium
+fi
+
 log "Applying database migrations"
-pnpm db:deploy
+pnpm_run db:deploy
 
 log "Building"
-pnpm build
+pnpm_run build
 
 # --- API and worker ---------------------------------------------------------
 mkdir -p .tmp/live

@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "==> Enabling pnpm"
-sudo corepack enable
-corepack prepare pnpm@9.12.3 --activate
+echo "==> Installing pnpm 9.12.3"
+# The image ships a newer global pnpm that needs Node 22. Pin the Node 20 one.
+sudo npm install -g pnpm@9.12.3
 
 echo "==> Installing dependencies"
 pnpm install --frozen-lockfile
