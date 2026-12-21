@@ -8,7 +8,8 @@ echo "==> Installing pnpm 9.12.3"
 sudo npm install -g pnpm@9.12.3
 
 echo "==> Installing dependencies"
-pnpm install --frozen-lockfile
+# No lockfile is committed yet, so a frozen install cannot work.
+pnpm install --no-frozen-lockfile
 
 echo "==> Generating Prisma client"
 pnpm db:generate

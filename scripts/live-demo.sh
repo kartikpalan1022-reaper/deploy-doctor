@@ -56,7 +56,8 @@ docker image inspect "${SANDBOX_IMAGE:-node:20-bookworm}" >/dev/null 2>&1 \
 
 if [ ! -d node_modules/.prisma/client ]; then
   log "Installing dependencies"
-  pnpm_run install --frozen-lockfile
+  # No lockfile is committed yet, so a frozen install cannot work.
+  pnpm_run install --no-frozen-lockfile
   pnpm_run db:generate
 fi
 
