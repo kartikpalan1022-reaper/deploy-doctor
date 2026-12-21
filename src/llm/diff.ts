@@ -197,6 +197,79 @@ export function parseUnifiedDiff(input: string): DiffFile[] {
   return files;
 }
 
+/**
+ * Model-authored diffs often get the line counts in a hunk header wrong, and
+ * git apply rejects those with "corrupt patch". Recount the old and new lines
+ * from each hunk body and rewrite the header. Start lines and trailing text are
+ * kept, so a valid diff comes back unchanged.
+ */
+export function normalizeHunkHeaders(input: string): string {
+  const normalized = input.replace(/\r\n/g, "\n");
+  // The final newline ends the last line; it is not an extra context line.
+  const endsWithNewline = normalized.endsWith("\n");
+  const lines = (endsWithNewline ? normalized.slice(0, -1) : normalized).split("\n");
+  const out: string[] = [];
+  let hunk: {
+    index: number;
+    oldStart: number;
+    newStart: number;
+    tail: string;
+    oldLines: number;
+    newLines: number;
+  } | null = null;
+
+  const flush = (): void => {
+    if (!hunk) return;
+    const count = (n: number): string => (n === 0 ? "0" : `${n}`);
+    out[hunk.index] =
+      `@@ -${hunk.oldStart},${count(hunk.oldLines)} +${hunk.newStart},${count(hunk.newLines)} @@${hunk.tail}`;
+    hunk = null;
+  };
+
+  for (const line of lines) {
+    const match = HUNK_HEADER.exec(line);
+    if (match?.groups) {
+      flush();
+      hunk = {
+        index: out.length,
+        oldStart: Number(match.groups.oldStart),
+        newStart: Number(match.groups.newStart),
+        tail: line.slice(match[0].length),
+        oldLines: 0,
+        newLines: 0,
+      };
+      out.push(line);
+      continue;
+    }
+
+    if (line.startsWith("diff --git ")) flush();
+
+    if (hunk) {
+      if (line.startsWith("\\ No newline at end of file")) {
+        out.push(line);
+        continue;
+      }
+      const prefix = line.slice(0, 1);
+      if (prefix === "+") {
+        hunk.newLines += 1;
+      } else if (prefix === "-") {
+        hunk.oldLines += 1;
+      } else if (prefix === " " || line === "") {
+        hunk.oldLines += 1;
+        hunk.newLines += 1;
+      } else {
+        // Not a hunk line (for example the next file's header): end the hunk.
+        flush();
+      }
+    }
+
+    out.push(line);
+  }
+
+  flush();
+  return out.join("\n") + (endsWithNewline ? "\n" : "");
+}
+
 export function diffFilePaths(files: DiffFile[]): string[] {
   const seen = new Set<string>();
   const paths: string[] = [];
