@@ -137,7 +137,30 @@ fixtures/     demo-app: the Day 1 target repository
 tests/        Unit tests for fingerprinting, diff parsing, scope checks, redaction, API pages
 ```
 
-## Run it
+## Run it in GitHub Codespaces (no local setup)
+
+Codespaces gives you a cloud Linux machine with Node, pnpm and Docker inside.
+Nothing runs on your PC.
+
+1. Add two codespace secrets to this repo: **Settings → Secrets and variables → Codespaces → New repository secret**:
+   `GEMINI_API_KEY` and `GITHUB_TOKEN`.
+2. On the repo page click **Code → Codespaces → Create codespace on main** and wait for setup to finish.
+3. In the Codespaces terminal run:
+
+   ```bash
+   bash scripts/live-demo.sh
+   ```
+
+   The script starts Postgres and Redis, applies migrations, builds, starts the API and the worker,
+   posts the demo error, and waits for the incident to end. It prints the incident status, the
+   pull request link (when one is opened), and the dashboard link. The API and worker stay running
+   so you can open the dashboard; the script prints the command to stop them.
+
+If you created the codespace before adding the secrets, either put `GEMINI_API_KEY` and
+`GITHUB_TOKEN` in `.env` yourself, or stop the codespace and start it again so the secrets reach it.
+The run uses the free Codespaces quota (120 core-hours per month on the free plan).
+
+## Run it locally
 
 Prereqs: Node 20, pnpm 9, Docker.
 
