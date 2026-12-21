@@ -25,8 +25,11 @@ if [ ! -f .env ]; then
       const re = new RegExp(`^${key}=.*$`, "m");
       text = re.test(text) ? text.replace(re, line) : `${text.trimEnd()}\n${line}\n`;
     };
+    // GitHub blocks codespace secret names that start with GITHUB_, so the
+    // token can arrive as GH_TOKEN. The app still reads GITHUB_TOKEN from .env.
+    const github = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
     if (process.env.GEMINI_API_KEY) set("GEMINI_API_KEY", process.env.GEMINI_API_KEY);
-    if (process.env.GITHUB_TOKEN) set("GITHUB_TOKEN", process.env.GITHUB_TOKEN);
+    if (github) set("GITHUB_TOKEN", github);
     set("WEBHOOK_TOKEN", crypto.randomBytes(24).toString("hex"));
     fs.writeFileSync(".env", text);
   '
@@ -38,7 +41,7 @@ set -a
 set +a
 
 [ -n "${GEMINI_API_KEY:-}" ] || fail "GEMINI_API_KEY is empty. Add it to Codespaces secrets, or edit .env."
-[ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN is empty. Add it to Codespaces secrets, or edit .env."
+[ -n "${GITHUB_TOKEN:-}" ] || fail "The GitHub token is empty. Add it to Codespaces secrets as GH_TOKEN, or edit GITHUB_TOKEN in .env."
 
 # --- Services ---------------------------------------------------------------
 log "Starting Postgres and Redis in Docker"
