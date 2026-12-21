@@ -1,5 +1,5 @@
 import type { DiffFile } from "./diff.js";
-import { extractDiffBlock, parseUnifiedDiff } from "./diff.js";
+import { extractDiffBlock, normalizeHunkHeaders, parseUnifiedDiff } from "./diff.js";
 import {
   assertPromptIsClean,
   collectSecretValues,
@@ -134,7 +134,9 @@ export class GeminiClient {
       try {
         const text = await this.callModel(model, prompt);
         const { patch, reason } = parseModelAnswer(text);
-        const diff = extractDiffBlock(patch);
+        // Recount hunk lines so a wrong header from the model does not make
+        // git apply reject the patch as corrupt.
+        const diff = normalizeHunkHeaders(extractDiffBlock(patch));
 
         return {
           diff,
