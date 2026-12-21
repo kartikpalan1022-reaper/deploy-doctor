@@ -6,7 +6,8 @@ import { Redis } from "ioredis";
  * also refuses to enqueue the same incident twice while the first job is queued
  * or active - a second layer of dedupe behind the fingerprint.
  */
-export const INCIDENT_QUEUE_NAME = "deploy-doctor:incidents";
+// BullMQ rejects a colon in queue names, so the separator is a hyphen.
+export const INCIDENT_QUEUE_NAME = "deploy-doctor-incidents";
 
 export interface IncidentJobData {
   incidentId: string;
@@ -21,7 +22,7 @@ export function createRedisConnection(redisUrl: string): Redis {
 }
 
 export function createIncidentQueue(redisUrl: string): Queue<IncidentJobData> {
-  return new Queue<IncidentJobData>(INCIDENT_QUEUE_NAME, {
+  return new Queue(INCIDENT_QUEUE_NAME, {
     connection: createRedisConnection(redisUrl),
     defaultJobOptions: {
       attempts: 2,
