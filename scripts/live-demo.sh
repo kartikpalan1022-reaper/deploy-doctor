@@ -60,6 +60,26 @@ set +a
 [ -n "${GEMINI_API_KEY:-}" ] || fail "GEMINI_API_KEY is empty. Add it to Codespaces secrets, or edit .env."
 [ -n "${GITHUB_TOKEN:-}" ] || fail "The GitHub token is empty. Add it to Codespaces secrets as GH_TOKEN, or edit GITHUB_TOKEN in .env."
 
+# Fail now, not after the run, when the token cannot open a PR on the target repo.
+TARGET_REPO="${GITHUB_TARGET_REPO:-kartikpalan1022-reaper/deploy-doctor-demo}"
+log "Checking GitHub token access to ${TARGET_REPO}"
+mkdir -p .tmp/live
+curl -sS -H "authorization: Bearer ${GITHUB_TOKEN}" -H 'user-agent: deploy-doctor' \
+  "https://api.github.com/repos/${TARGET_REPO}" -o .tmp/live/repo.json \
+  || fail "Could not reach GitHub to check the token."
+node -e '
+  const fs = require("fs");
+  let repo = {};
+  try { repo = JSON.parse(fs.readFileSync(".tmp/live/repo.json", "utf8")); } catch {}
+  if (repo.permissions && repo.permissions.push === true) process.exit(0);
+  console.log("The GitHub token cannot write to " + process.argv[1] + ":");
+  console.log("  " + (repo.message || "no push permission"));
+  console.log("Use a token with Contents: Read and write and Pull requests: Read and write");
+  console.log("on " + process.argv[1] + ". In Codespaces, save it as the secret GH_TOKEN,");
+  console.log("then stop and start the codespace so the secret reaches the terminal.");
+  process.exit(1);
+' "${TARGET_REPO}" || fail "GitHub token check failed. See the message above."
+
 # --- Services ---------------------------------------------------------------
 log "Starting Postgres and Redis in Docker"
 docker compose up -d --wait postgres redis
