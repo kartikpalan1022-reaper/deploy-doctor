@@ -89,6 +89,13 @@ stop_pid_file .tmp/live/worker.pid
 stop_pid_file .tmp/live/api.pid
 sleep 1
 
+# Each run starts clean: the same error would otherwise dedupe to the old
+# incident and would not be queued again.
+log "Resetting demo incidents and queue"
+docker compose exec -T postgres psql -U deploy_doctor -d deploy_doctor -q \
+  -c 'TRUNCATE TABLE "Incident" CASCADE' >/dev/null
+docker compose exec -T redis redis-cli FLUSHDB >/dev/null
+
 : > .tmp/live/api.log
 : > .tmp/live/worker.log
 
