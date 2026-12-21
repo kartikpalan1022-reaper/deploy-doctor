@@ -261,7 +261,8 @@ async function captureTrace(
       statusCode = response?.status();
       if (statusCode && statusCode >= 400) {
         const body = await response?.text().catch(() => "");
-        if (body) errors.push(body.slice(0, 4000));
+        const stack = stackFromResponseBody(body ?? "");
+        if (stack) errors.push(stack.slice(0, 4000));
       }
     } catch (error) {
       errors.push((error as Error).stack ?? (error as Error).message);
@@ -271,6 +272,37 @@ async function captureTrace(
   } finally {
     await browser.close();
   }
+}
+
+/**
+ * A JSON error body carries its stack as an escaped string ("...\n    at ..."),
+ * which the stack parser cannot read as lines. Decode it and keep the raw body
+ * as the fallback.
+ */
+function stackFromResponseBody(body: string): string {
+  if (!body.trim()) return "";
+
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed && typeof parsed === "object" && "stack" in parsed) {
+      const record = parsed as { stack?: unknown; error?: unknown; message?: unknown };
+      if (typeof record.stack === "string" && record.stack.trim().length > 0) {
+        const header =
+          typeof record.error === "string"
+            ? record.error
+            : typeof record.message === "string"
+              ? record.message
+              : "";
+        return header && !record.stack.startsWith(header)
+          ? `${header}\n${record.stack}`
+          : record.stack;
+      }
+    }
+  } catch {
+    // Not JSON: use the body as it is.
+  }
+
+  return body;
 }
 
 /**
