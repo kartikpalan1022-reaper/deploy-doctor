@@ -29,11 +29,25 @@ if [ ! -f .env ]; then
       text = re.test(text) ? text.replace(re, line) : `${text.trimEnd()}\n${line}\n`;
     };
     // GitHub blocks codespace secret names that start with GITHUB_, so the
-    // token can arrive as GH_TOKEN. The app still reads GITHUB_TOKEN from .env.
-    const github = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
+    // token arrives as GH_TOKEN. A codespace also sets its own GITHUB_TOKEN,
+    // but that built-in token cannot write to other repos. GH_TOKEN wins.
+    const github = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "";
     if (process.env.GEMINI_API_KEY) set("GEMINI_API_KEY", process.env.GEMINI_API_KEY);
     if (github) set("GITHUB_TOKEN", github);
     set("WEBHOOK_TOKEN", crypto.randomBytes(24).toString("hex"));
+    fs.writeFileSync(".env", text);
+  '
+fi
+
+# Always refresh the GitHub token in an existing .env from the secret, because
+# an old .env may still hold the read-only built-in codespace token.
+if [ -n "${GH_TOKEN:-}" ]; then
+  node -e '
+    const fs = require("fs");
+    let text = fs.readFileSync(".env", "utf8");
+    const line = `GITHUB_TOKEN=${process.env.GH_TOKEN}`;
+    const re = /^GITHUB_TOKEN=.*$/m;
+    text = re.test(text) ? text.replace(re, line) : `${text.trimEnd()}\n${line}\n`;
     fs.writeFileSync(".env", text);
   '
 fi
