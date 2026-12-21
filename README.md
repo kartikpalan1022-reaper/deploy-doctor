@@ -69,7 +69,7 @@ The sandbox worktree is reset first, so the new diff applies to the original fil
 A scope violation, a diff that does not apply, or a model error stops at the first
 attempt: there is nothing new to show the model.
 
-If Gemini answers 429, 500, 502, 503 or 504, the client tried the next model in
+If Gemini answers 429, 500, 502, 503 or 504, the client touches the next model in
 `GEMINI_FALLBACK_MODELS` before it gives up. A 400 or 401 is not retried, because a
 bad request or a bad key fails the same way on every model.
 
