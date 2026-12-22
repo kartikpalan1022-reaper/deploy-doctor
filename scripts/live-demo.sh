@@ -64,45 +64,128 @@ set +a
 TARGET_REPO="${GITHUB_TARGET_REPO:-kartikpalan1022-reaper/deploy-doctor-demo}"
 log "Checking GitHub token access to ${TARGET_REPO}"
 mkdir -p .tmp/live
-# GitHub sometimes answers 5xx (for example "No server is currently available").
-# That is a short GitHub problem, not a token problem, so retry it a few times.
-REPO_HTTP=000
-for attempt in 1 2 3 4; do
-  REPO_HTTP=$(curl -sS -o .tmp/live/repo.json -w '%{http_code}' \
-    -H "authorization: Bearer ${GITHUB_TOKEN}" -H 'user-agent: deploy-doctor' \
-    "https://api.github.com/repos/${TARGET_REPO}" 2>/dev/null) || REPO_HTTP=000
-  case "$REPO_HTTP" in
-    5*) echo "  GitHub returned HTTP ${REPO_HTTP}. Retry ${attempt} of 4 in 3s..."; sleep 3 ;;
-    *) break ;;
-  esac
-done
-node -e '
-  const fs = require("fs");
-  const repoName = process.argv[1];
-  const http = process.argv[2] || "000";
-  let repo = {};
-  try { repo = JSON.parse(fs.readFileSync(".tmp/live/repo.json", "utf8")); } catch {}
-  const message = repo.message || "";
-  if (http === "200" && repo.permissions && repo.permissions.push === true) process.exit(0);
-  if (http === "000") {
-    console.log("Could not reach GitHub to check the token. Check your network and run again.");
-  } else if (http.startsWith("5")) {
-    console.log("GitHub returned HTTP " + http + " while checking the token: " + message);
-    console.log("This is a GitHub server problem, not a token problem. Wait a minute and run again.");
-  } else if (http === "401") {
-    console.log("GitHub rejected the token (HTTP 401): " + message);
-    console.log("The token in GH_TOKEN is wrong or expired. Make a new token and save it as GH_TOKEN.");
-  } else if (http === "404") {
-    console.log("The token cannot see " + repoName + " (HTTP 404): " + message);
-    console.log("Check the token repository access, and check GITHUB_TARGET_REPO.");
-  } else {
-    console.log("The GitHub token cannot write to " + repoName + " (HTTP " + http + "): " + (message || "no push permission"));
-    console.log("Use a token with Contents: Read and write and Pull requests: Read and write");
-    console.log("on " + repoName + ". In Codespaces, save it as the secret GH_TOKEN,");
-    console.log("then stop and start the codespace so the secret reaches the terminal.");
+# A repo read only shows the user's access. A fine-grained token can still be
+# missing Contents or Pull requests write, so test both now. Both test calls
+# change nothing: a blob with no branch, and a PR for a branch that is missing
+# (GitHub answers 422 when the token may write, and 403 when it may not).
+PF_REPO="${TARGET_REPO}" PF_TOKEN="${GITHUB_TOKEN}" PF_BASE="${GITHUB_BASE_BRANCH:-main}" node -e '
+  const repoName = process.env.PF_REPO;
+  const token = process.env.PF_TOKEN;
+  const baseBranch = process.env.PF_BASE;
+  const api = "https://api.github.com";
+  const headers = {
+    authorization: "Bearer " + token,
+    accept: "application/vnd.github+json",
+    "content-type": "application/json",
+    "user-agent": "deploy-doctor",
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function call(method, path, body) {
+    let lastError = "";
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      let response;
+      try {
+        response = await fetch(api + path, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      } catch (error) {
+        lastError = error.message;
+        await sleep(3000);
+        continue;
+      }
+      let data = {};
+      try { data = await response.json(); } catch {}
+      if (response.status < 500) return { status: response.status, data };
+      const message = data.message || "server error";
+      lastError = "HTTP " + response.status + " " + message;
+      console.log("  GitHub returned HTTP " + response.status + " (" + message + "). Retry " + attempt + " of 4 in 3s...");
+      await sleep(3000);
+    }
+    return { status: 0, data: { message: lastError || "no response" } };
   }
-  process.exit(1);
-' "${TARGET_REPO}" "${REPO_HTTP}" || fail "GitHub token check failed. See the message above."
+  function stop(lines) {
+    for (const line of lines) console.log(line);
+    process.exit(1);
+  }
+  function explain(result, what) {
+    const status = result.status;
+    const data = result.data || {};
+    const message = data.message || "";
+    if (status === 0) {
+      stop([
+        "Could not reach GitHub while checking " + what + ": " + message,
+        "Check your network and run again.",
+      ]);
+    }
+    if (status === 401) {
+      stop([
+        "GitHub rejected the token (HTTP 401): " + message,
+        "The token in GH_TOKEN is wrong or expired. Make a new token and save it as GH_TOKEN.",
+      ]);
+    }
+    if (status === 404) {
+      stop([
+        "The token cannot see " + repoName + " (HTTP 404): " + message,
+        "Check the token repository access, and check GITHUB_TARGET_REPO.",
+      ]);
+    }
+    if (status === 403 && /rate limit/i.test(message)) {
+      stop([
+        "GitHub rate limit (HTTP 403): " + message,
+        "Wait a few minutes and run again.",
+      ]);
+    }
+    if (status === 403) {
+      stop([
+        "The GitHub token can read " + repoName + ", but it cannot write " + what + " (HTTP 403): " + message,
+        "For a fine-grained token, edit it at github.com/settings/personal-access-tokens and set:",
+        "  Repository access: " + repoName,
+        "  Contents: Read and write",
+        "  Pull requests: Read and write",
+        "Then save the token as the Codespaces secret GH_TOKEN, and stop and start the codespace.",
+      ]);
+    }
+    if (status >= 500) {
+      stop([
+        "GitHub returned HTTP " + status + " while checking " + what + ": " + message,
+        "This is a GitHub server problem, not a token problem. Wait a minute and run again.",
+      ]);
+    }
+    stop(["GitHub returned HTTP " + status + " while checking " + what + ": " + message]);
+  }
+  (async () => {
+    const repo = await call("GET", "/repos/" + repoName);
+    if (repo.status !== 200) explain(repo, "the repository");
+    if (!repo.data.permissions || repo.data.permissions.push !== true) {
+      stop([
+        "The user behind the GitHub token cannot write to " + repoName + ".",
+        "Use a token for an account that has write access to " + repoName + ".",
+      ]);
+    }
+    const blob = await call("POST", "/repos/" + repoName + "/git/blobs", {
+      content: "deploy-doctor preflight",
+      encoding: "utf-8",
+    });
+    if (blob.status !== 201) explain(blob, "files (Contents)");
+    const pr = await call("POST", "/repos/" + repoName + "/pulls", {
+      title: "deploy-doctor preflight",
+      head: "deploy-doctor/preflight-" + Date.now(),
+      base: baseBranch,
+    });
+    if (pr.status === 201) {
+      // The head branch should not exist, but close the PR if GitHub made one.
+      await call("PATCH", "/repos/" + repoName + "/pulls/" + pr.data.number, { state: "closed" });
+    } else if (pr.status !== 422) {
+      explain(pr, "pull requests");
+    }
+    console.log("  GitHub token can read and write " + repoName + ".");
+  })().catch((error) => {
+    console.log("GitHub token check stopped: " + (error && error.message ? error.message : error));
+    process.exit(1);
+  });
+' || fail "GitHub token check failed. See the message above."
 
 # --- Services ---------------------------------------------------------------
 log "Starting Postgres and Redis in Docker"
