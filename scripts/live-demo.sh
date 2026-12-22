@@ -64,21 +64,45 @@ set +a
 TARGET_REPO="${GITHUB_TARGET_REPO:-kartikpalan1022-reaper/deploy-doctor-demo}"
 log "Checking GitHub token access to ${TARGET_REPO}"
 mkdir -p .tmp/live
-curl -sS -H "authorization: Bearer ${GITHUB_TOKEN}" -H 'user-agent: deploy-doctor' \
-  "https://api.github.com/repos/${TARGET_REPO}" -o .tmp/live/repo.json \
-  || fail "Could not reach GitHub to check the token."
+# GitHub sometimes answers 5xx (for example "No server is currently available").
+# That is a short GitHub problem, not a token problem, so retry it a few times.
+REPO_HTTP=000
+for attempt in 1 2 3 4; do
+  REPO_HTTP=$(curl -sS -o .tmp/live/repo.json -w '%{http_code}' \
+    -H "authorization: Bearer ${GITHUB_TOKEN}" -H 'user-agent: deploy-doctor' \
+    "https://api.github.com/repos/${TARGET_REPO}" 2>/dev/null) || REPO_HTTP=000
+  case "$REPO_HTTP" in
+    5*) echo "  GitHub returned HTTP ${REPO_HTTP}. Retry ${attempt} of 4 in 3s..."; sleep 3 ;;
+    *) break ;;
+  esac
+done
 node -e '
   const fs = require("fs");
+  const repoName = process.argv[1];
+  const http = process.argv[2] || "000";
   let repo = {};
   try { repo = JSON.parse(fs.readFileSync(".tmp/live/repo.json", "utf8")); } catch {}
-  if (repo.permissions && repo.permissions.push === true) process.exit(0);
-  console.log("The GitHub token cannot write to " + process.argv[1] + ":");
-  console.log("  " + (repo.message || "no push permission"));
-  console.log("Use a token with Contents: Read and write and Pull requests: Read and write");
-  console.log("on " + process.argv[1] + ". In Codespaces, save it as the secret GH_TOKEN,");
-  console.log("then stop and start the codespace so the secret reaches the terminal.");
+  const message = repo.message || "";
+  if (http === "200" && repo.permissions && repo.permissions.push === true) process.exit(0);
+  if (http === "000") {
+    console.log("Could not reach GitHub to check the token. Check your network and run again.");
+  } else if (http.startsWith("5")) {
+    console.log("GitHub returned HTTP " + http + " while checking the token: " + message);
+    console.log("This is a GitHub server problem, not a token problem. Wait a minute and run again.");
+  } else if (http === "401") {
+    console.log("GitHub rejected the token (HTTP 401): " + message);
+    console.log("The token in GH_TOKEN is wrong or expired. Make a new token and save it as GH_TOKEN.");
+  } else if (http === "404") {
+    console.log("The token cannot see " + repoName + " (HTTP 404): " + message);
+    console.log("Check the token repository access, and check GITHUB_TARGET_REPO.");
+  } else {
+    console.log("The GitHub token cannot write to " + repoName + " (HTTP " + http + "): " + (message || "no push permission"));
+    console.log("Use a token with Contents: Read and write and Pull requests: Read and write");
+    console.log("on " + repoName + ". In Codespaces, save it as the secret GH_TOKEN,");
+    console.log("then stop and start the codespace so the secret reaches the terminal.");
+  }
   process.exit(1);
-' "${TARGET_REPO}" || fail "GitHub token check failed. See the message above."
+' "${TARGET_REPO}" "${REPO_HTTP}" || fail "GitHub token check failed. See the message above."
 
 # --- Services ---------------------------------------------------------------
 log "Starting Postgres and Redis in Docker"
