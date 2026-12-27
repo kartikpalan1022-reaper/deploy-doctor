@@ -10,6 +10,10 @@ has to read.
 Day 1 is published at [kartikpalan1022-reaper/deploy-doctor](https://github.com/kartikpalan1022-reaper/deploy-doctor),
 with the demo target at [kartikpalan1022-reaper/deploy-doctor-demo](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo).
 
+The first live run opened [pull request #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1):
+the agent reproduced the demo error, patched `src/routes/reports.js`, ran the tests and opened
+the PR for review. The PR is open and not merged; a human decides.
+
 ```
 Sentry webhook ─┐
                 ├─> intake ─> fingerprint ─> Postgres (dedupe) ─> BullMQ
@@ -245,21 +249,24 @@ tests too, because they feed the first two.
 | Sentry-style webhook + log tailer | Done |
 | Fingerprint dedupe + Prisma storage | Done |
 | BullMQ queue + worker process | Done |
-| Sandbox (clone, boot, Playwright, trace) | Implemented, needs Docker to run |
-| Gemini patch step + diff parse + scope check | Implemented, needs `GEMINI_API_KEY` |
-| PR step (Octokit, `deploy-doctor/<id>`) | Implemented, needs `GITHUB_TOKEN` |
+| Sandbox (clone, boot, Playwright, trace) | Done: ran in the live Codespaces run |
+| Gemini patch step + diff parse + scope check | Done: ran in the live Codespaces run |
+| PR step (Octokit, `deploy-doctor/<id>`) | Done: opened [PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1) in the live run |
 | Dashboard v1 | Done: plain server-rendered page |
-| Live reproduction of the demo bug | Demo target is published; still needs Docker to run here |
+| Live reproduction of the demo bug | Done: reproduced and fixed in [PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1) |
 
 ## Day 2
 
+All Day 2 items ran in the live Codespaces run that opened
+[PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1).
+
 - Publish the demo target and run one incident end to end, recording the trace.
+  Done: [PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1) is the result of that run.
 - Model fallback and patch retry (Gemini once, then a second prompt with the test output).
-  Done in code: see [Patch retry](#patch-retry). Still needs a live run.
+  Done: see [Patch retry](#patch-retry).
 - Postgres-backed test-run history so a flaky suite is visible, not just "tests failed".
-  Done in code: see [Test-run history](#test-run-history). Still needs a live run with Postgres.
+  Done: see [Test-run history](#test-run-history).
 - Better dashboard: incident detail page with the sandbox log, the diff and the PR status.
-  Done in code: see [Incident detail page](#incident-detail-page). Still needs a live run.
+  Done: see [Incident detail page](#incident-detail-page).
 - Auth on the dashboard and per-service webhook tokens.
-  Done in code: see [Dashboard login and webhook tokens](#dashboard-login-and-webhook-tokens).
-  Still needs a live run.
+  Done: see [Dashboard login and webhook tokens](#dashboard-login-and-webhook-tokens).
