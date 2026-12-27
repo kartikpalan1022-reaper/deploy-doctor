@@ -253,6 +253,9 @@ tests too, because they feed the first two.
 | Gemini patch step + diff parse + scope check | Done: ran in the live Codespaces run |
 | PR step (Octokit, `deploy-doctor/<id>`) | Done: opened [PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1) in the live run |
 | Dashboard v1 | Done: plain server-rendered page |
+| Dashboard login and per-service webhook tokens | Done: see [Dashboard login and webhook tokens](#dashboard-login-and-webhook-tokens) |
+| Incident detail page (sandbox log, diff, PR status) | Done: ran in the live Codespaces run ([PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1)) |
+| Postgres-backed test-run history | Done: ran in the live Codespaces run with Postgres |
 | Live reproduction of the demo bug | Done: reproduced and fixed in [PR #1](https://github.com/kartikpalan1022-reaper/deploy-doctor-demo/pull/1) |
 
 ## Day 2
